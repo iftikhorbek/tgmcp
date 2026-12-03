@@ -52,6 +52,13 @@ uv run xerxes-tg setup
 ### Upgrade
 
 ```bash
+xerxes-tg update
+```
+
+This shows what's new, asks first, and restarts the watcher if it is running. To
+upgrade from a version without this command:
+
+```bash
 uv tool install --force --refresh-package xerxes-tg 'git+https://github.com/xerxes-on/tgmcp.git@main'
 xerxes-tg watcher stop
 xerxes-tg watcher start
@@ -95,6 +102,7 @@ because channel bindings belong to the MCP process that created them.
 ```bash
 xerxes-tg setup             # interactive configuration wizard
 xerxes-tg chats             # change which chats agents can read and write
+xerxes-tg update            # install the latest version from GitHub
 xerxes-tg run               # start the MCP server (what your coding agent calls)
 xerxes-tg doctor            # health checks: config, session, aliases, agent configs
 xerxes-tg audit [--tail N]  # view recent tool-call history (last 48h)

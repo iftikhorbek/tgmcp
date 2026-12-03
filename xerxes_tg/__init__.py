@@ -173,6 +173,14 @@ def chats() -> None:
 
 
 @app.command()
+def update() -> None:
+    """Install the latest version from GitHub."""
+    from .update import run_update
+
+    raise SystemExit(run_update())
+
+
+@app.command()
 def install() -> None:
     """(Re)select coding agents and write xerxes-tg entries to their configs."""
     from .setup import run_install_agents
