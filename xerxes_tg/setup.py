@@ -370,8 +370,10 @@ def _load_config() -> dict[str, str]:
 
 
 def _save_config(cfg: dict[str, str]) -> None:
-    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-    lines: list[str] = []
+    """Update the given settings, keeping every other line in the file as is."""
+    CONFIG_ENV.parent.mkdir(parents=True, exist_ok=True)
+    existing = CONFIG_ENV.read_text().splitlines() if CONFIG_ENV.exists() else []
+    lines = [line for line in existing if line.partition("=")[0].strip() not in cfg]
     for k, v in cfg.items():
         # Quote values that contain spaces or special shell characters
         if v and (" " in v or "'" in v or '"' in v or "#" in v or ";" in v):
@@ -380,6 +382,8 @@ def _save_config(cfg: dict[str, str]) -> None:
             lines.append(f"{k}='{escaped}'")
         else:
             lines.append(f"{k}={v}")
+    CONFIG_ENV.touch(mode=0o600)
+    CONFIG_ENV.chmod(0o600)  # holds API credentials
     CONFIG_ENV.write_text("\n".join(lines) + "\n")
 
 

@@ -178,6 +178,21 @@ class AgentConfigTests(unittest.TestCase):
                     agent.write_config(path)
                 self.assertEqual(path.read_text(), content)
 
+    def test_saving_config_keeps_other_settings(self) -> None:
+        path = self.dir / "config.env"
+        path.write_text(
+            "# my note\nTELEGRAM_READ_CHATS=1,2\nANTHROPIC_API_KEY='a b'\nXERXES_TG_WEBHOOK_SECRET=s=1\n"
+        )
+        path.chmod(0o644)
+        with patch.object(setup, "CONFIG_ENV", path):
+            setup._save_config({"TELEGRAM_READ_CHATS": "3"})
+            setup._save_config({"TELEGRAM_READ_CHATS": "4"})
+        self.assertEqual(
+            path.read_text(),
+            "# my note\nANTHROPIC_API_KEY='a b'\nXERXES_TG_WEBHOOK_SECRET=s=1\nTELEGRAM_READ_CHATS=4\n",
+        )
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+
 
 if __name__ == "__main__":
     unittest.main()
