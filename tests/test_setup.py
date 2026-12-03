@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import io
+import json
 import os
 import re
+import tempfile
 import unittest
 from contextlib import redirect_stdout
 from importlib import import_module
+from pathlib import Path
 from unittest.mock import patch
 
 from terminaltexteffects.engine.terminal import Terminal
@@ -134,6 +137,46 @@ class SelectorTests(unittest.TestCase):
     def test_agent_selection_may_be_empty(self) -> None:
         with patch.object(setup, "_readkey", side_effect=["enter"]), redirect_stdout(io.StringIO()):
             self.assertEqual(setup._select_agents(), [])
+
+
+class AgentConfigTests(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+
+    def test_claude_code_uses_the_files_it_reads(self) -> None:
+        agent = setup.ClaudeCode()
+        with patch.dict(os.environ), patch.object(Path, "home", return_value=self.dir):
+            os.environ.pop("CLAUDE_CONFIG_DIR", None)
+            self.assertEqual(agent.global_path(), self.dir / ".claude.json")
+            os.environ["CLAUDE_CONFIG_DIR"] = "/custom"
+            self.assertEqual(agent.global_path(), Path("/custom/.claude.json"))
+        self.assertEqual(agent.project_path(self.dir), self.dir / ".mcp.json")
+
+    def test_existing_settings_mode_and_symlink_are_kept(self) -> None:
+        real = self.dir / "real.json"
+        real.write_text(json.dumps({"projects": {"é": 1}, "mcpServers": {"other": {}}}))
+        real.chmod(0o600)
+        link = self.dir / ".claude.json"
+        link.symlink_to(real)
+        setup.ClaudeCode().write_config(link)
+        data = json.loads(real.read_text())
+        self.assertEqual(data["projects"], {"é": 1})
+        self.assertEqual(set(data["mcpServers"]), {"other", "xerxes-tg"})
+        self.assertIn("git+https://", data["mcpServers"]["xerxes-tg"]["args"][1])
+        self.assertEqual(real.stat().st_mode & 0o777, 0o600)
+        self.assertTrue(link.is_symlink())
+        self.assertEqual({p.name for p in self.dir.iterdir()}, {"real.json", ".claude.json"})
+
+    def test_unreadable_settings_are_left_unchanged(self) -> None:
+        path = self.dir / "settings.json"
+        for content in ('{\n  // my comment\n  "theme": "dark"\n}', "[]"):
+            path.write_text(content)
+            for agent in (setup.ClaudeCode(), setup.VSCode(), setup.Zed()):
+                with self.subTest(agent=agent.name), self.assertRaises(ValueError):
+                    agent.write_config(path)
+                self.assertEqual(path.read_text(), content)
 
 
 if __name__ == "__main__":

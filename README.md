@@ -36,9 +36,8 @@ Run the setup wizard:
 xerxes-tg setup
 ```
 
-The wizard currently generates a PyPI-based MCP launcher. For this Git build,
-replace its generated package source with the Git source shown in the
-[MCP config example](#mcp-config-example) before opening your coding client.
+The wizard configures your coding clients to launch the server from this Git
+repository, as shown in the [MCP config example](#mcp-config-example).
 
 Or run directly from the source tree:
 
@@ -138,9 +137,9 @@ args = ["-c", "set -a && . ~/.config/xerxes-tg/config.env && set +a && uvx --fro
 ```
 
 The setup wizard supports Claude Code, Codex CLI, Gemini CLI, Cursor, VS Code
-(Copilot), Windsurf, Zed, Amp, OpenCode, and Roo Code / Cline. It currently writes
-an unpinned PyPI launcher, so apply the Git source above for version 0.6.1 until it
-is available on PyPI. JSON-based clients use the same command and argument array.
+(Copilot), Windsurf, Zed, Amp, OpenCode, and Roo Code / Cline. JSON-based clients
+use the same command and argument array. Config files that are not plain JSON, such
+as settings with comments, are left unchanged; add the entry to those by hand.
 
 ## Access control
 

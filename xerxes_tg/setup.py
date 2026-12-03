@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import platform
 import shutil
 import sys
@@ -26,7 +27,9 @@ from .telegram import CONFIG_DIR, CONFIG_ENV  # noqa: F401 — CONFIG_DIR kept f
 
 console = Console()
 
-_LAUNCH_CMD = f"set -a && . {CONFIG_ENV} && set +a && uvx --from xerxes-tg xerxes-tg"
+# Installed from Git because the package is not published on PyPI.
+_PACKAGE_SOURCE = "git+https://github.com/xerxes-on/tgmcp.git@main"
+_LAUNCH_CMD = f"set -a && . {CONFIG_ENV} && set +a && uvx --from {_PACKAGE_SOURCE} xerxes-tg run"
 
 
 # ---------------------------------------------------------------------------
@@ -138,6 +141,34 @@ class _Agent:
         path.parent.mkdir(parents=True, exist_ok=True)
 
 
+def _read_json_config(path: Path) -> dict:
+    """Load an agent's config, refusing files we could not write back intact."""
+    text = path.read_text(encoding="utf-8") if path.exists() else ""
+    if not text.strip():
+        return {}
+    try:
+        data = json.loads(text)
+    except ValueError as e:
+        raise ValueError(f"{path} is not plain JSON (comments?), left unchanged") from e
+    if not isinstance(data, dict):
+        raise ValueError(f"{path} is not a JSON object, left unchanged")
+    return data
+
+
+def write_json_config(path: Path, data: dict) -> None:
+    """Replace the file in one step, so a running agent never reads half of it."""
+    target = path.resolve()  # keep symlinked dotfiles symlinked
+    tmp = target.with_name(f".{target.name}.xerxes-tg.tmp")
+    try:
+        tmp.touch(mode=0o600)
+        tmp.write_text(json.dumps(data, indent=4) + "\n", encoding="utf-8")
+        if target.exists():
+            shutil.copymode(target, tmp)
+        tmp.replace(target)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 class _JsonAgent(_Agent):
     servers_key: str = "mcpServers"
 
@@ -146,16 +177,11 @@ class _JsonAgent(_Agent):
 
     def write_config(self, path: Path) -> None:
         self._ensure_parent(path)
-        data: dict = {}
-        if path.exists():
-            try:
-                data = json.loads(path.read_text())
-            except (json.JSONDecodeError, ValueError):
-                data = {}
+        data = _read_json_config(path)
         servers = data.setdefault(self.servers_key, {})
         servers.pop("mcp-telegram", None)  # drop legacy key
         servers["xerxes-tg"] = self._server_entry()
-        path.write_text(json.dumps(data, indent=4) + "\n")
+        write_json_config(path, data)
 
 
 class ClaudeCode(_JsonAgent):
@@ -163,9 +189,9 @@ class ClaudeCode(_JsonAgent):
     display = "Claude Code"
     icon = "◈"
     def global_path(self) -> Path:
-        return Path.home() / ".claude" / ".claude.json"
+        return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home()) / ".claude.json"
     def project_path(self, project_dir: Path) -> Path:
-        return project_dir / ".claude" / ".claude.json"
+        return project_dir / ".mcp.json"
 
 
 class Cursor(_JsonAgent):
@@ -215,12 +241,7 @@ class Zed(_Agent):
         return project_dir / ".zed" / "settings.json"
     def write_config(self, path: Path) -> None:
         self._ensure_parent(path)
-        data: dict = {}
-        if path.exists():
-            try:
-                data = json.loads(path.read_text())
-            except (json.JSONDecodeError, ValueError):
-                data = {}
+        data = _read_json_config(path)
         servers = data.setdefault("context_servers", {})
         servers.pop("mcp-telegram", None)  # drop legacy key
         servers["xerxes-tg"] = {
@@ -228,7 +249,7 @@ class Zed(_Agent):
             "command": "bash",
             "args": ["-c", _LAUNCH_CMD],
         }
-        path.write_text(json.dumps(data, indent=4) + "\n")
+        write_json_config(path, data)
 
 
 class Amp(_JsonAgent):
