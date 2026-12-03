@@ -93,6 +93,7 @@ def rate_limit_tool(action: str) -> Callable:
 
 _WRITE_TOOLS = {
     "SendMessage",
+    "ReplyTo",
     "EditMessage",
     "SendFile",
     "SendVoice",
