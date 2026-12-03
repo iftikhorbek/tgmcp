@@ -452,6 +452,7 @@ def _interactive_select(
         return [i for i in range(total) if q in items[i][0].lower()]
 
     last_lines = [0]
+    notice = ""
 
     # Leave room for the selector's own header/help/search lines and the
     # instructions printed above it, so the list never scrolls them away.
@@ -584,7 +585,8 @@ def _interactive_select(
                         search_mode = False
                 continue
 
-            _render(view_idx)
+            _render(view_idx, notice)
+            notice = ""
             key = _readkey()
 
             if key == "up":
@@ -620,6 +622,10 @@ def _interactive_select(
                     else:
                         write_set.add(idx)
             elif key == "a":
+                if allow_write:
+                    _render(view_idx, f"  \033[33mAllow read and write in all {total} {noun}, plus any new ones? (y/n)\033[0m")
+                    if _readkey().lower() != "y":
+                        continue
                 return ({-1}, None)
             elif key == "/":
                 search_mode = True
@@ -627,6 +633,11 @@ def _interactive_select(
                 cursor = 0
                 page = 0
             elif key == "enter":
+                # An empty access list is saved as "unrestricted", so never
+                # let an empty selection through by accident.
+                if allow_write and not selected and not write_set:
+                    notice = f"  \033[33mSelect at least one of the {noun}, or press a to allow all.\033[0m"
+                    continue
                 break
             elif key == "esc":
                 if search_query:

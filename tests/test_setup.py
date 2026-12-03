@@ -112,6 +112,29 @@ class SelectorTests(unittest.TestCase):
                         self.assertIn("page", below[0])
                         self.assertEqual(sum("page" in line and "│" in line for line in screen), 1)
 
+    def _select_access(self, keys: list[str]) -> tuple[tuple, str]:
+        out = io.StringIO()
+        with patch.object(setup, "_readkey", side_effect=keys), redirect_stdout(out):
+            result = setup._select_chats([(10, "one"), (20, "two")], [], [])
+        return result, out.getvalue()
+
+    def test_enter_without_selected_chats_does_not_grant_access(self) -> None:
+        result, output = self._select_access(["enter", "enter", "space", "enter"])
+        self.assertEqual(result, ([10], []))
+        self.assertIn("Select at least one", output)
+
+    def test_write_only_selection_is_accepted(self) -> None:
+        self.assertEqual(self._select_access(["w", "enter"])[0], ([], [10]))
+
+    def test_allow_all_needs_confirmation(self) -> None:
+        self.assertEqual(self._select_access(["a", "y"])[0], (None, None))
+        self.assertEqual(self._select_access(["a", "n", "space", "enter"])[0], ([10], []))
+        self.assertEqual(self._select_access(["a", "enter", "space", "enter"])[0], ([10], []))
+
+    def test_agent_selection_may_be_empty(self) -> None:
+        with patch.object(setup, "_readkey", side_effect=["enter"]), redirect_stdout(io.StringIO()):
+            self.assertEqual(setup._select_agents(), [])
+
 
 if __name__ == "__main__":
     unittest.main()
