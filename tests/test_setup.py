@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 import os
@@ -9,7 +10,8 @@ import unittest
 from contextlib import redirect_stdout
 from importlib import import_module
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
 from terminaltexteffects.engine.terminal import Terminal
 
@@ -192,6 +194,77 @@ class AgentConfigTests(unittest.TestCase):
             "# my note\nANTHROPIC_API_KEY='a b'\nXERXES_TG_WEBHOOK_SECRET=s=1\nTELEGRAM_READ_CHATS=4\n",
         )
         self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+
+    _BASE = "TELEGRAM_API_ID=1\nTELEGRAM_API_HASH=h\nTELEGRAM_ALIASES=one:10\n"
+
+    def _run_chats(
+        self, config: str, keys: list[str], *, answer: str = "y", authorized: bool = True, tty: bool = True,
+    ) -> tuple[int, str, str]:
+        """Return (exit code, saved config, printed text)."""
+        path = self.dir / "config.env"
+        path.write_text(config)
+        client = AsyncMock()
+        client.is_user_authorized.return_value = authorized
+        out = io.StringIO()
+        with (
+            patch.object(setup, "CONFIG_ENV", path),
+            patch.object(setup, "create_client", return_value=client),
+            patch.object(setup, "_fetch_dialogs", AsyncMock(return_value=[(10, "one"), (20, "[two]")])),
+            patch.object(setup, "_readkey", side_effect=keys),
+            patch.object(setup, "_input", return_value=answer),
+            patch.object(setup, "console", setup.Console(file=out, width=200)),
+            patch.object(setup.sys, "stdin", SimpleNamespace(isatty=lambda: tty)),
+            redirect_stdout(io.StringIO()) as stdout,
+        ):
+            stdout.isatty = lambda: tty
+            return setup.run_chats(), path.read_text(), out.getvalue()
+
+    def test_chats_command_changes_only_chat_access(self) -> None:
+        config = self._BASE + "TELEGRAM_READ_CHATS=10,99\nTELEGRAM_WRITE_CHATS=\n"
+        keys = ["w", "down", "space", "enter"]
+        code, saved, text = self._run_chats(config, keys)
+        self.assertEqual(code, 0)
+        self.assertEqual(saved, self._BASE + "TELEGRAM_READ_CHATS=10,20\nTELEGRAM_WRITE_CHATS=10\n")
+        self.assertIn("Change: one (read → read + write)", text)
+        self.assertIn("Add: [two] (read)", text)
+        self.assertIn("Remove: 99 (no longer in your chats)", text)
+        self.assertEqual(self._run_chats(config, keys, answer="n")[:2], (0, config))
+
+    def test_chats_command_without_changes_saves_nothing(self) -> None:
+        config = self._BASE + "TELEGRAM_READ_CHATS=10\nTELEGRAM_WRITE_CHATS=\n"
+        code, saved, text = self._run_chats(config, ["enter"])
+        self.assertEqual((code, saved), (0, config))
+        self.assertIn("No changes", text)
+
+    def test_chats_command_spells_out_unrestricted_access(self) -> None:
+        limited = self._BASE + "TELEGRAM_READ_CHATS=10\nTELEGRAM_WRITE_CHATS=\n"
+        self.assertIn("ALL chats", self._run_chats(limited, ["a", "y"])[2])
+        self.assertIn("every chat except", self._run_chats(self._BASE, ["space", "enter"])[2])
+
+    def test_chats_command_refuses_to_run_unattended(self) -> None:
+        config = self._BASE + "TELEGRAM_READ_CHATS=10\n"
+        self.assertEqual(self._run_chats(config, [], tty=False)[:2], (1, config))
+        self.assertEqual(self._run_chats(config, [], authorized=False)[:2], (1, config))
+        self.assertEqual(self._run_chats("", [])[:2], (1, ""))
+
+    def test_interrupted_save_keeps_the_old_config(self) -> None:
+        path = self.dir / "config.env"
+        path.write_text("TELEGRAM_READ_CHATS=1\n")
+        with patch.object(setup, "CONFIG_ENV", path), patch("os.fsync", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                setup._save_config({"TELEGRAM_READ_CHATS": "2"})
+        self.assertEqual(path.read_text(), "TELEGRAM_READ_CHATS=1\n")
+        self.assertEqual([p.name for p in self.dir.iterdir()], ["config.env"])
+
+    def test_chat_names_cannot_control_the_terminal(self) -> None:
+        class Client:
+            async def iter_dialogs(self):
+                yield SimpleNamespace(id=1, name="Mum\x1b[2K\rBoss\u202e")
+                yield SimpleNamespace(id=2, name="\x1b")
+
+        self.assertEqual(
+            asyncio.run(setup._fetch_dialogs(Client())), [(1, "Mum[2KBoss"), (2, "(unnamed 2)")],
+        )
 
 
 if __name__ == "__main__":

@@ -165,6 +165,14 @@ def doctor() -> None:
 
 
 @app.command()
+def chats() -> None:
+    """Change which chats agents can read and write."""
+    from .setup import run_chats
+
+    raise SystemExit(run_chats())
+
+
+@app.command()
 def install() -> None:
     """(Re)select coding agents and write xerxes-tg entries to their configs."""
     from .setup import run_install_agents

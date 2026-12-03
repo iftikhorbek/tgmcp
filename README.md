@@ -90,6 +90,7 @@ because channel bindings belong to the MCP process that created them.
 
 ```bash
 xerxes-tg setup             # interactive configuration wizard
+xerxes-tg chats             # change which chats agents can read and write
 xerxes-tg run               # start the MCP server (what your coding agent calls)
 xerxes-tg doctor            # health checks: config, session, aliases, agent configs
 xerxes-tg audit [--tail N]  # view recent tool-call history (last 48h)
@@ -144,7 +145,8 @@ as settings with comments, are left unchanged; add the entry to those by hand.
 ## Access control
 
 Separate read and write allowlists per chat. Write access implies read access.
-Empty allowlists mean unrestricted.
+Empty allowlists mean unrestricted. Run `xerxes-tg chats` to change them, then
+restart your coding agents.
 
 Aliases let tools refer to a chat by name (`dev-group`, `gulom-dm`) instead of a
 raw numeric id. Previously-saved aliases are preserved across setup re-runs —

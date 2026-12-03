@@ -16,6 +16,7 @@ from pathlib import Path
 from rich.align import Align
 from rich.console import Console
 from rich.live import Live
+from rich.markup import escape
 from rich.panel import Panel
 from rich.style import Style
 from rich.table import Table
@@ -23,7 +24,7 @@ from rich.text import Text
 from telethon import TelegramClient  # type: ignore[import-untyped]
 from telethon.errors.rpcerrorlist import SessionPasswordNeededError  # type: ignore[import-untyped]
 from telethon.tl.types import User  # type: ignore[import-untyped]
-from .telegram import CONFIG_DIR, CONFIG_ENV  # noqa: F401 — CONFIG_DIR kept for external importers
+from .telegram import CONFIG_DIR, CONFIG_ENV, create_client, replace_file  # noqa: F401 — CONFIG_DIR kept for external importers
 
 console = Console()
 
@@ -156,17 +157,7 @@ def _read_json_config(path: Path) -> dict:
 
 
 def write_json_config(path: Path, data: dict) -> None:
-    """Replace the file in one step, so a running agent never reads half of it."""
-    target = path.resolve()  # keep symlinked dotfiles symlinked
-    tmp = target.with_name(f".{target.name}.xerxes-tg.tmp")
-    try:
-        tmp.touch(mode=0o600)
-        tmp.write_text(json.dumps(data, indent=4) + "\n", encoding="utf-8")
-        if target.exists():
-            shutil.copymode(target, tmp)
-        tmp.replace(target)
-    finally:
-        tmp.unlink(missing_ok=True)
+    replace_file(path, json.dumps(data, indent=4) + "\n")
 
 
 class _JsonAgent(_Agent):
@@ -382,9 +373,9 @@ def _save_config(cfg: dict[str, str]) -> None:
             lines.append(f"{k}='{escaped}'")
         else:
             lines.append(f"{k}={v}")
-    CONFIG_ENV.touch(mode=0o600)
-    CONFIG_ENV.chmod(0o600)  # holds API credentials
-    CONFIG_ENV.write_text("\n".join(lines) + "\n")
+    # Private because it holds API credentials. Never half-written, because
+    # losing the access lists would mean unrestricted access.
+    replace_file(CONFIG_ENV, "\n".join(lines) + "\n", private=True)
 
 
 # ---------------------------------------------------------------------------
@@ -751,7 +742,9 @@ def _select_project_dirs() -> list[Path]:
 async def _fetch_dialogs(client: TelegramClient) -> list[tuple[int, str]]:
     dialogs: list[tuple[int, str]] = []
     async for d in client.iter_dialogs():
-        dialogs.append((d.id, d.name or f"(unnamed {d.id})"))
+        # Names come from other people: drop characters that could control the terminal.
+        name = "".join(c for c in d.name or "" if c.isprintable()).strip()
+        dialogs.append((d.id, name or f"(unnamed {d.id})"))
     return dialogs
 
 
@@ -773,6 +766,42 @@ def _parse_ids(raw: str) -> list[int]:
     if not raw or not raw.strip():
         return []
     return [int(x.strip()) for x in raw.split(",") if x.strip()]
+
+
+async def _choose_chat_access(
+    client: TelegramClient, existing: dict[str, str],
+) -> tuple[list[tuple[int, str]], list[int] | None, list[int] | None]:
+    """Fetch chats, disconnect, and let the user pick. Returns (dialogs, read_ids, write_ids)."""
+    with console.status("  [cyan]fetching chats...[/cyan]", spinner="dots"):
+        dialogs = await _fetch_dialogs(client)
+    console.print(f"  [bright_green]✓[/bright_green] found [bold]{len(dialogs)}[/bold] chats")
+
+    await client.disconnect()
+
+    prev_read = _parse_ids(existing.get("TELEGRAM_READ_CHATS", ""))
+    prev_write = _parse_ids(existing.get("TELEGRAM_WRITE_CHATS", ""))
+
+    console.print()
+    console.print("  [bright_cyan]space[/bright_cyan] = toggle read    [bright_cyan]w[/bright_cyan] = toggle write    [bright_cyan]a[/bright_cyan] = all    [bright_cyan]enter[/bright_cyan] = done")
+    console.print("  [green]●[/green] read    [green]●[/green][bright_cyan]◆[/bright_cyan] read+write    [bright_cyan]◆[/bright_cyan] write    [dim]· none[/dim]")
+
+    return (dialogs, *_select_chats(dialogs, prev_read, prev_write))
+
+
+def _access_settings(read_ids: list[int] | None, write_ids: list[int] | None) -> dict[str, str]:
+    return {
+        "TELEGRAM_READ_CHATS": ",".join(map(str, read_ids or [])),
+        "TELEGRAM_WRITE_CHATS": ",".join(map(str, write_ids or [])),
+    }
+
+
+def _print_access(read_ids: list[int] | None, write_ids: list[int] | None) -> None:
+    if read_ids is None and write_ids is None:
+        console.print("  [yellow]ACL: unrestricted[/yellow]")
+    else:
+        r_count = len(read_ids) if read_ids is not None else "all"
+        w_count = len(write_ids) if write_ids is not None else "all"
+        console.print(f"  [cyan]read:[/cyan] {r_count}  [cyan]write:[/cyan] {w_count}")
 
 
 # ---------------------------------------------------------------------------
@@ -838,20 +867,7 @@ async def _run_setup() -> None:  # noqa: C901
     _step_header(3, total_steps, "Chat access control")
     console.print("  [dim]Choose which chats the MCP server can read/write.[/dim]")
 
-    with console.status("  [cyan]fetching chats...[/cyan]", spinner="dots"):
-        dialogs = await _fetch_dialogs(client)
-    console.print(f"  [bright_green]✓[/bright_green] found [bold]{len(dialogs)}[/bold] chats")
-
-    await client.disconnect()
-
-    prev_read = _parse_ids(existing.get("TELEGRAM_READ_CHATS", ""))
-    prev_write = _parse_ids(existing.get("TELEGRAM_WRITE_CHATS", ""))
-
-    console.print()
-    console.print("  [bright_cyan]space[/bright_cyan] = toggle read    [bright_cyan]w[/bright_cyan] = toggle write    [bright_cyan]a[/bright_cyan] = all    [bright_cyan]enter[/bright_cyan] = done")
-    console.print("  [green]●[/green] read    [green]●[/green][bright_cyan]◆[/bright_cyan] read+write    [bright_cyan]◆[/bright_cyan] write    [dim]· none[/dim]")
-
-    read_ids, write_ids = _select_chats(dialogs, prev_read, prev_write)
+    dialogs, read_ids, write_ids = await _choose_chat_access(client, existing)
 
     # Alias naming — for all selected chats (read or write)
     all_selected_ids = set(read_ids or []) | set(write_ids or [])
@@ -895,14 +911,10 @@ async def _run_setup() -> None:  # noqa: C901
     alias_val = ",".join(f"{name}:{cid}" for name, cid in aliases.items())
 
     # Save config.env
-    read_val = ",".join(str(i) for i in read_ids) if read_ids is not None else ""
-    write_val = ",".join(str(i) for i in write_ids) if write_ids is not None else ""
-
     cfg = {
         "TELEGRAM_API_ID": api_id,
         "TELEGRAM_API_HASH": api_hash,
-        "TELEGRAM_READ_CHATS": read_val,
-        "TELEGRAM_WRITE_CHATS": write_val,
+        **_access_settings(read_ids, write_ids),
         "TELEGRAM_ALIASES": alias_val,
     }
     _save_config(cfg)
@@ -910,13 +922,7 @@ async def _run_setup() -> None:  # noqa: C901
     console.print()
     console.print(f"  [bright_green]✓[/bright_green] config saved to [dim]{CONFIG_ENV}[/dim]")
 
-    # ACL summary
-    if read_ids is None and write_ids is None:
-        console.print("  [yellow]ACL: unrestricted[/yellow]")
-    else:
-        r_count = len(read_ids) if read_ids is not None else "all"
-        w_count = len(write_ids) if write_ids is not None else "all"
-        console.print(f"  [cyan]read:[/cyan] {r_count}  [cyan]write:[/cyan] {w_count}")
+    _print_access(read_ids, write_ids)
     console.print(f"  [cyan]aliases:[/cyan] {len(aliases)}")
 
     # ── Step 4: Select coding agents + scope ────────────────────────────
@@ -1062,13 +1068,7 @@ def _step_agent_setup(dialogs: list[tuple[int, str]]) -> None:
         console.print("  [dim]Get yours at[/dim] https://console.anthropic.com")
         ak = _input("  ANTHROPIC_API_KEY (leave blank to set later)").strip()
         if ak:
-            # Append to config.env so it's always available
-            cfg_env_path = CONFIG_DIR / "config.env"
-            cfg_env_path.parent.mkdir(parents=True, exist_ok=True)
-            lines = cfg_env_path.read_text().splitlines() if cfg_env_path.exists() else []
-            lines = [l for l in lines if not l.startswith("ANTHROPIC_API_KEY=")]
-            lines.append(f"ANTHROPIC_API_KEY={ak}")
-            cfg_env_path.write_text("\n".join(lines) + "\n")
+            _save_config({"ANTHROPIC_API_KEY": ak})
             console.print("  [bright_green]✓[/bright_green] saved to config.env")
         else:
             console.print("  [yellow]Skipped — add ANTHROPIC_API_KEY to ~/.config/xerxes-tg/config.env later[/yellow]")
@@ -1122,6 +1122,89 @@ def _finish_animation() -> None:
 
 def run_setup() -> None:
     asyncio.run(_run_setup())
+
+
+def _access_changes(
+    dialogs: list[tuple[int, str]],
+    existing: dict[str, str],
+    read_ids: list[int] | None,
+    write_ids: list[int] | None,
+) -> list[str]:
+    """Describe how the new selection differs from the saved one."""
+
+    def levels(read: list[int], write: list[int]) -> dict[int, str]:
+        # Write access implies read access.
+        return {**dict.fromkeys(read, "read"), **dict.fromkeys(write, "read + write")}
+
+    old = levels(
+        _parse_ids(existing.get("TELEGRAM_READ_CHATS", "")),
+        _parse_ids(existing.get("TELEGRAM_WRITE_CHATS", "")),
+    )
+    new = levels(read_ids or [], write_ids or [])
+    if not new:
+        return ["[yellow]Allow:[/yellow] read + write in ALL chats, plus any new ones"] if old else []
+
+    lines = [] if old else ["[red]Remove:[/red] every chat except the ones below"]
+    names = dict(dialogs)
+    for cid in dict.fromkeys([*new, *old]):
+        if old.get(cid) == new.get(cid):
+            continue
+        name = escape(names.get(cid, f"{cid} (no longer in your chats)"))
+        if cid not in new:
+            lines.append(f"[red]Remove:[/red] {name}")
+        elif cid not in old:
+            lines.append(f"[green]Add:[/green] {name} ({new[cid]})")
+        else:
+            lines.append(f"[cyan]Change:[/cyan] {name} ({old[cid]} → {new[cid]})")
+    return lines
+
+
+async def _run_chats() -> int:
+    console.print()
+    console.print("[bold bright_cyan]xerxes-tg chats[/bold bright_cyan]  [dim](chat access)[/dim]")
+    console.print("  [dim]Choose which chats the MCP server can read/write.[/dim]")
+
+    # Access is the user's call, so don't let an agent drive this from a script.
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        console.print("  [yellow]Run this yourself in a terminal. Nothing changed.[/yellow]")
+        return 1
+
+    existing = _load_config()
+    if not existing.get("TELEGRAM_API_ID") or not existing.get("TELEGRAM_API_HASH"):
+        console.print("  [yellow]Not set up yet. Run[/yellow] [bold]xerxes-tg setup[/bold] [yellow]first.[/yellow]")
+        return 1
+
+    client = create_client()
+    await client.connect()
+    if not await client.is_user_authorized():
+        await client.disconnect()
+        console.print("  [yellow]Not logged in. Run[/yellow] [bold]xerxes-tg setup[/bold] [yellow]first.[/yellow]")
+        return 1
+
+    dialogs, read_ids, write_ids = await _choose_chat_access(client, existing)
+
+    console.print()
+    changes = _access_changes(dialogs, existing, read_ids, write_ids)
+    if not changes:
+        console.print("  [dim]No changes.[/dim]")
+        return 0
+    for line in changes:
+        console.print(f"  {line}", highlight=False)
+    console.print()
+    if _input("Save these changes? (y/n)", "n").lower() != "y":
+        console.print("  [yellow]Cancelled. Nothing changed.[/yellow]")
+        return 0
+    _save_config(_access_settings(read_ids, write_ids))
+
+    console.print("  [bright_green]✓[/bright_green] chat access saved")
+    _print_access(read_ids, write_ids)
+    console.print("  [yellow]Restart your coding agents now: until then they keep the old access.[/yellow]")
+    return 0
+
+
+def run_chats() -> int:
+    """Edit which chats agents can read/write, without the rest of setup."""
+    return asyncio.run(_run_chats())
 
 
 def run_install_agents() -> int:
