@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import platform
+import shutil
 import sys
 import time
 from getpass import getpass
@@ -417,6 +418,8 @@ _SHOW_CURSOR = f"{_CSI}?25h"
 _SAVE_CURSOR = f"{_CSI}s"
 _RESTORE_CURSOR = f"{_CSI}u"
 _ERASE_BELOW = f"{_CSI}J"
+_WRAP_OFF = f"{_CSI}?7l"
+_WRAP_ON = f"{_CSI}?7h"
 
 
 def _interactive_select(
@@ -450,12 +453,19 @@ def _interactive_select(
 
     last_lines = [0]
 
+    # Leave room for the selector's own header/help/search lines and the
+    # instructions printed above it, so the list never scrolls them away.
+    page_size = max(3, min(page_size, shutil.get_terminal_size().lines - 8))
+
+    def _rewind() -> str:
+        """Move to the start of the previous render and erase it."""
+        # The cursor rests on the last rendered line, hence one line less.
+        up = f"{_CSI}{last_lines[0] - 1}A" if last_lines[0] > 1 else ""
+        return f"\r{up}{_ERASE_BELOW}"
+
     def _render(view_idx: list[int], extra_line: str = "") -> None:
         """Move up over previous render, erase, and redraw."""
-        if last_lines[0] > 0:
-            sys.stdout.write(f"{_CSI}{last_lines[0]}A{_ERASE_BELOW}")
-        else:
-            sys.stdout.write(_ERASE_BELOW)
+        sys.stdout.write(_rewind())
 
         tp = max(1, (len(view_idx) + page_size - 1) // page_size)
         p = min(page, tp - 1)
@@ -549,8 +559,9 @@ def _interactive_select(
         sys.stdout.flush()
         last_lines[0] = len(out)
 
-    # Hide cursor during selection
-    sys.stdout.write(_HIDE_CURSOR)
+    # Hide cursor during selection; cut long names off instead of wrapping them,
+    # since wrapped rows would break the line count used for redrawing.
+    sys.stdout.write(_HIDE_CURSOR + _WRAP_OFF)
     sys.stdout.flush()
 
     try:
@@ -624,9 +635,7 @@ def _interactive_select(
                     page = 0
     finally:
         # Erase the selector and show cursor
-        if last_lines[0] > 0:
-            sys.stdout.write(f"{_CSI}{last_lines[0]}A{_ERASE_BELOW}")
-        sys.stdout.write(_SHOW_CURSOR)
+        sys.stdout.write(_rewind() + _WRAP_ON + _SHOW_CURSOR)
         sys.stdout.flush()
 
     return (selected, write_set if allow_write else None)

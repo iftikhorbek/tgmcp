@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import os
 import re
 import unittest
 from contextlib import redirect_stdout
@@ -49,6 +50,67 @@ class BannerTests(unittest.TestCase):
 
     def test_finish_banner_animates_with_aligned_borders(self) -> None:
         self._assert_box_aligned(self._play(setup._finish_animation))
+
+
+def _screen(output: str, height: int, width: int) -> list[str]:
+    """Replay terminal output and return the visible lines."""
+    rows = [""]
+    row = col = 0
+    wrap = True
+    for params, command, char in re.findall(r"\x1b\[([0-9;?]*)([A-Za-z])|([^\x1b])", output):
+        if command == "A":
+            top = max(0, len(rows) - height)
+            row = max(top, row - int(params or 1))
+        elif command == "J":
+            rows[row:] = [rows[row][:col]]
+        elif params == "?7" and command in "lh":
+            wrap = command == "h"
+        elif char == "\r":
+            col = 0
+        elif char:
+            if char == "\n" or (col == width and wrap):
+                row, col = row + 1, 0
+                if row == len(rows):
+                    rows.append("")
+            if char != "\n":
+                col = min(col, width - 1)
+                rows[row] = rows[row][:col].ljust(col) + char + rows[row][col + 1 :]
+                col += 1
+    return rows[-height:]
+
+
+class SelectorTests(unittest.TestCase):
+    def _screens(self, keys: list[str], height: int) -> list[list[str]]:
+        """Return the screen as seen before each keypress, then after finishing."""
+        out = io.StringIO()
+        out.write("\n" * height + "INSTRUCTIONS\n")
+        screens = []
+        pending = iter([*keys, "enter"])
+
+        def readkey() -> str:
+            screens.append(_screen(out.getvalue(), height, 80))
+            return next(pending)
+
+        items = [(f"chat {i} " + "long name " * (i % 12), str(i)) for i in range(100)]
+        with (
+            patch.object(setup, "_readkey", readkey),
+            patch("shutil.get_terminal_size", return_value=os.terminal_size((80, height))),
+            redirect_stdout(out),
+        ):
+            setup._interactive_select(items, noun="chats")
+        screens.append(_screen(out.getvalue(), height, 80))
+        return screens
+
+    def test_list_stays_in_place_while_navigating(self) -> None:
+        keys = ["down"] * 30 + ["up"] * 10 + ["right", "left", "space", "/", "4", "enter", "esc", "down"]
+        for height in (54, 24):
+            with self.subTest(height=height):
+                for screen in self._screens(keys, height):
+                    self.assertEqual(screen.count("INSTRUCTIONS"), 1)
+                    below = screen[screen.index("INSTRUCTIONS") + 1 :]
+                    if any(below):
+                        self.assertIn("page", below[0])
+                        self.assertEqual(sum("page" in line and "│" in line for line in screen), 1)
 
 
 if __name__ == "__main__":
