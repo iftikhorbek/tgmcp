@@ -239,7 +239,10 @@ class AgentConfigTests(unittest.TestCase):
     def test_chats_command_spells_out_unrestricted_access(self) -> None:
         limited = self._BASE + "TELEGRAM_READ_CHATS=10\nTELEGRAM_WRITE_CHATS=\n"
         self.assertIn("ALL chats", self._run_chats(limited, ["a", "y"])[2])
-        self.assertIn("every chat except", self._run_chats(self._BASE, ["space", "enter"])[2])
+        text = self._run_chats(self._BASE, ["space", "enter"])[2]
+        self.assertIn("can currently use ALL your chats", text)
+        self.assertIn("every chat except", text)
+        self.assertNotIn("can currently use ALL", self._run_chats(limited, ["enter"])[2])
 
     def test_chats_command_refuses_to_run_unattended(self) -> None:
         config = self._BASE + "TELEGRAM_READ_CHATS=10\n"

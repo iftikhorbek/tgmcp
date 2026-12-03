@@ -1181,6 +1181,9 @@ async def _run_chats() -> int:
         console.print("  [yellow]Not logged in. Run[/yellow] [bold]xerxes-tg setup[/bold] [yellow]first.[/yellow]")
         return 1
 
+    if not existing.get("TELEGRAM_READ_CHATS") and not existing.get("TELEGRAM_WRITE_CHATS"):
+        console.print("  [yellow]No chat list is saved, so agents can currently use ALL your chats.[/yellow]")
+
     dialogs, read_ids, write_ids = await _choose_chat_access(client, existing)
 
     console.print()
