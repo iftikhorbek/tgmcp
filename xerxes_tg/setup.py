@@ -8,6 +8,7 @@ import platform
 import sys
 import time
 from getpass import getpass
+from importlib import import_module
 from pathlib import Path
 
 from rich.align import Align
@@ -53,53 +54,22 @@ STEP_ART = {
 def _play_effect(text: str, effect_name: str = "decrypt", colors: list[str] | None = None) -> None:
     """Play a TTE effect on the given text."""
     try:
+        from terminaltexteffects.utils.graphics import Color
+
+        module = import_module(f"terminaltexteffects.effects.effect_{effect_name}")
+        # Adjust the effect's own config: building one directly leaves every
+        # option we don't pass unset, which makes the effect crash.
+        effect = getattr(module, effect_name.title())(text)
+        cfg = effect.effect_config
+        cfg.final_gradient_stops = tuple(Color(c) for c in (colors or COLORS_CYAN))
+        cfg.final_gradient_steps = 8
         if effect_name == "decrypt":
-            from terminaltexteffects.effects.effect_decrypt import Decrypt, DecryptConfig
-            from terminaltexteffects.utils.graphics import Color
-
-            cfg = DecryptConfig(
-                typing_speed=4,
-                ciphertext_colors=tuple(Color(c) for c in (colors or COLORS_GREEN)),
-                final_gradient_stops=tuple(Color(c) for c in (colors or COLORS_CYAN)),
-                final_gradient_steps=8,
-            )
-            effect = Decrypt(text, effect_config=cfg)
-        elif effect_name == "slide":
-            from terminaltexteffects.effects.effect_slide import Slide, SlideConfig
-            from terminaltexteffects.engine.terminal import TerminalConfig
-            from terminaltexteffects.utils.graphics import Color
-
-            cfg = SlideConfig(
-                final_gradient_stops=tuple(Color(c) for c in (colors or COLORS_CYAN)),
-                final_gradient_steps=8,
-            )
-            tcfg = TerminalConfig(frame_rate=120)
-            effect = Slide(text, effect_config=cfg, terminal_config=tcfg)
-        elif effect_name == "sweep":
-            from terminaltexteffects.effects.effect_sweep import Sweep, SweepConfig
-            from terminaltexteffects.engine.terminal import TerminalConfig
-            from terminaltexteffects.utils.graphics import Color
-
-            cfg = SweepConfig(
-                final_gradient_stops=tuple(Color(c) for c in (colors or COLORS_CYAN)),
-                final_gradient_steps=6,
-            )
-            tcfg = TerminalConfig(frame_rate=120)
-            effect = Sweep(text, effect_config=cfg, terminal_config=tcfg)
-        elif effect_name == "wipe":
-            from terminaltexteffects.effects.effect_wipe import Wipe, WipeConfig
-            from terminaltexteffects.engine.terminal import TerminalConfig
-            from terminaltexteffects.utils.graphics import Color
-
-            cfg = WipeConfig(
-                final_gradient_stops=tuple(Color(c) for c in (colors or COLORS_CYAN)),
-                final_gradient_steps=6,
-            )
-            tcfg = TerminalConfig(frame_rate=120)
-            effect = Wipe(text, effect_config=cfg, terminal_config=tcfg)
+            cfg.typing_speed = 4
+            cfg.ciphertext_colors = tuple(Color(c) for c in (colors or COLORS_GREEN))
+            # Decrypt runs for ~700 frames; at the default 60 fps that is 12 seconds.
+            effect.terminal_config.frame_rate = 480
         else:
-            print(text)
-            return
+            effect.terminal_config.frame_rate = 120
 
         with effect.terminal_output() as terminal:
             for frame in effect:
@@ -766,7 +736,7 @@ def _parse_ids(raw: str) -> list[int]:
 
 async def _run_setup() -> None:  # noqa: C901
     # --- Animated banner ---
-    _play_effect(SETUP_BANNER.strip(), "decrypt", COLORS_CYAN)
+    _play_effect(SETUP_BANNER.strip("\n"), "decrypt", COLORS_CYAN)
     time.sleep(0.2)
 
     existing = _load_config()
@@ -1098,7 +1068,7 @@ def _finish_animation() -> None:
   │                                      │
   └──────────────────────────────────────┘
 """
-    _play_effect(done_text.strip(), "wipe", COLORS_GREEN)
+    _play_effect(done_text.strip("\n"), "wipe", COLORS_GREEN)
 
     console.print()
     console.print(f"  [dim]config:[/dim]  {CONFIG_ENV}")
