@@ -522,6 +522,12 @@ class WizardTests(unittest.TestCase):
         self.assertEqual([(c.id, c.type, c.tone) for c in cfg.chats], [(-20, "group", "friendly")])
         self.assertEqual(cfg.owned_services, ["api"])
 
+        # Keep everything but the keywords.
+        self._run(["", "", "", "", "", "-", "y"], ["enter", "enter", "enter"], [""])
+        with patch.object(agent_config, "AGENT_YAML", self.yaml):
+            cfg = agent_config.AgentConfig.load()
+        self.assertEqual((len(cfg.chats), cfg.owned_services), (1, []))
+
         self._run(["", "", "", "n", "y"], ["enter", "enter"])
         with patch.object(agent_config, "AGENT_YAML", self.yaml):
             self.assertEqual(agent_config.AgentConfig.load().chats, [])

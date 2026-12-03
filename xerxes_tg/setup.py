@@ -1176,9 +1176,12 @@ class _Wizard:
     async def auto_services(self) -> bool:
         if not self.auto_on:
             return False
-        default = ",".join(self.services) or "ufarm-api,ufarm-market,ufarm-billing,ufarm-auth,ufarm-notifications"
-        raw = _input("Owned services (comma-separated keywords)", default, back=True)
-        self.services = [s.strip() for s in raw.split(",") if s.strip()]
+        console.print()
+        console.print("  [bold bright_cyan]Keywords[/bold bright_cyan] [dim](your projects or topics, separated by commas)[/dim]")
+        console.print("  [dim]In groups, the agent also looks at messages that mention one of these.[/dim]")
+        enter = "keep these, - = none" if self.services else "none"
+        raw = _input(f"Keywords (Enter = {enter}, b + Enter = back)", ",".join(self.services), back=True)
+        self.services = [] if raw == "-" else [s.strip() for s in raw.split(",") if s.strip()]
         return True
 
     async def auto_key(self) -> bool:
