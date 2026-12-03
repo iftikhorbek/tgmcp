@@ -39,6 +39,10 @@ xerxes-tg setup
 The wizard configures your coding clients to launch the server from this Git
 repository, as shown in the [MCP config example](#mcp-config-example).
 
+Press `b` at any step to go back. Apart from a new Telegram login, nothing is saved
+until you confirm the review at the end. Run it again any time to change a setting;
+unticking a connected client disconnects it.
+
 Or run directly from the source tree:
 
 ```bash
