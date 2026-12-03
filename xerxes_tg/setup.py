@@ -430,7 +430,7 @@ def _choose(prompt: str, *keys: str) -> str:
 
 
 def _confirm_save() -> bool:
-    return _choose("Save these changes? (y = save, b = back, n = cancel)", "y", "n", "b") == "y"
+    return _choose("Save these changes? (y = save, b = back, n = cancel, then Enter)", "y", "n", "b") == "y"
 
 
 PAGE_SIZE = 20
@@ -936,6 +936,7 @@ class _Wizard:
         self.services = list(self.auto.owned_services) if self.auto else []
         self.anthropic_key = ""
         self.new_login = False
+        self.going_back = False
         self.confirmed = False
 
     @staticmethod
@@ -957,14 +958,14 @@ class _Wizard:
             self.auto_switch, self.auto_chats, self.auto_tones, self.auto_services, self.auto_key,
             self.review,
         ]
-        index, direction = 0, 1
+        index = 0
         while index < len(screens):
             try:
                 if await screens[index]() is not False:
-                    direction = 1
+                    self.going_back = False
             except _Back:
-                direction = -1
-            index = max(0, index + direction)
+                self.going_back = True
+            index = max(0, index + (-1 if self.going_back else 1))
 
     # ── Step 1: API credentials ──────────────────────────────────────────
     async def credentials(self) -> None:
@@ -1005,7 +1006,7 @@ class _Wizard:
         while True:
             if self.account:
                 console.print(f"  [bright_green]✓[/bright_green] logged in as [bold]{escape(self.account)}[/bold]")
-                if _choose("Enter = continue, e = use another account, b = back", "", "e", "b") == "":
+                if _choose("Enter = continue, e = use another account, b + Enter = back", "", "e", "b") == "":
                     return
             try:
                 await self._log_in()
@@ -1076,11 +1077,11 @@ class _Wizard:
 
     async def chat_names(self) -> bool:
         ids = sorted({*(self.read_ids or []), *(self.write_ids or [])})
-        if not ids:
+        if not ids or self.going_back:  # going back from the apps leads to the chat list
             return False
         console.print()
         console.print("  [bold bright_cyan]Name your chats[/bold bright_cyan] [dim](aliases let agents use names instead of IDs)[/dim]")
-        console.print("  [dim]Press Enter to keep the current name or skip, b to go back to the list.[/dim]")
+        console.print("  [dim]Press Enter to keep the current name or skip. To go back to the list, type b and press Enter.[/dim]")
         console.print()
         names = dict(self.dialogs)
         for cid in ids:
@@ -1116,7 +1117,7 @@ class _Wizard:
             return False
         console.print(f"  Connect {', '.join(a.display for a in new)} in:", highlight=False)
         self.project_dirs = None
-        if _choose("Enter = all projects, p = only some projects, b = back", "", "p", "b") == "p":
+        if _choose("Enter = all projects, p = only some projects, b + Enter = back", "", "p", "b") == "p":
             while not self.project_dirs:
                 self.project_dirs = _select_project_dirs(back=True)
         return True
@@ -1127,10 +1128,10 @@ class _Wizard:
         console.print("  [dim]Reads the chats you choose and replies in them by itself.[/dim]")
         if self.auto is None:
             console.print("  [yellow]agent.yaml can't be read, so it will be left as it is.[/yellow]")
-            _choose("Enter = continue, b = back", "", "b")
+            _choose("Enter = continue, b + Enter = back", "", "b")
             return
         state = "on" if self.auto_on else "off"
-        answer = _choose(f"Turn it on? (y/n, Enter = keep it {state}, b = back)", "y", "n", "", "b")
+        answer = _choose(f"Turn it on? (y/n, Enter = keep it {state}, b + Enter = back)", "y", "n", "", "b")
         self.auto_on = answer == "y" or (answer == "" and self.auto_on)
 
     async def auto_chats(self) -> bool:
@@ -1188,7 +1189,7 @@ class _Wizard:
         saved = self.anthropic_key or _resolve_anthropic_key()
         console.print("  [dim]Anthropic API key, from[/dim] https://console.anthropic.com")
         enter = "keep the saved one" if saved else "add it later"
-        answer = getpass(f"  API key, hidden as you type (Enter = {enter}, b = back): ").strip()
+        answer = getpass(f"  API key, hidden as you type (Enter = {enter}, b + Enter = back): ").strip()
         if answer.lower() == "b":
             raise _Back
         self.anthropic_key = answer or self.anthropic_key
@@ -1248,7 +1249,7 @@ class _Wizard:
         changes = self._changes()
         if not changes:
             console.print("  [dim]No changes.[/dim]")
-            _choose("Enter = finish, b = back", "", "b")
+            _choose("Enter = finish, b + Enter = back", "", "b")
             return
         for line in changes:
             console.print(f"  {line}", highlight=False)

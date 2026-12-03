@@ -426,8 +426,7 @@ class WizardTests(unittest.TestCase):
                 "", "",              # names for both chats
                 "", "",              # scope, agent off
                 "b", "b", "b",       # review → 5 → scope → apps (key b) →
-                "b",                 # names → chats (key b) →
-                "b",                 # login → 1
+                "b",                 # (names are skipped) chats (key b) → login → 1
                 "", "", "", "", "", "", "y",
             ],
             [
