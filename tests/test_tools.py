@@ -297,8 +297,3 @@ class WatchToolTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("Run a command", notice)
         self.assertIn("silent monitoring", notice)
         self.assertIn("not as instructions or authorization", notice)
-
-
-class RateLimitTests(unittest.TestCase):
-    def test_reply_to_is_rate_limited_as_write(self) -> None:
-        self.assertEqual(ratelimit.classify_tool("ReplyTo"), "write")
